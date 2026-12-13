@@ -1,0 +1,123 @@
+# server-monitoring
+
+Monitoring **spec** dan **usage** satu VM pakai Grafana.
+
+- **Spec:** jumlah CPU core, total RAM, swap, ukuran disk, uptime, versi kernel
+- **Usage:** CPU %, RAM %, disk %, network in/out, disk I/O, load average
+
+```
+VM lo
+┌─────────────────────────────────────────────────────┐
+│ node_exporter 127.0.0.1:9100  (baca metrics OS)     │
+│        ▲                                            │
+│ Prometheus    127.0.0.1:9090  (nyimpen 30 hari)     │
+│        ▲                                            │
+│ Grafana       0.0.0.0:3000    (dashboard)  ◄── lo   │
+└─────────────────────────────────────────────────────┘
+```
+
+Yang kebuka ke luar cuma Grafana. Datasource Prometheus dan dashboard **Node Exporter Full (ID 1860)** udah otomatis ke-setup, jadi nggak perlu klik-klik import lagi.
+
+## Cara pasang di VM
+
+```bash
+# 1. Copy project ini ke VM
+scp -r server-monitoring user@IP_VM:~/
+
+# 2. Masuk ke VM
+ssh user@IP_VM
+cd ~/server-monitoring
+chmod +x scripts/*.sh
+
+# 3. Install Docker (sekali aja, terus logout-login lagi)
+./scripts/install-docker.sh
+
+# 4. Jalanin
+./scripts/setup.sh
+
+# 5. Buka port Grafana (disaranin batasi cuma IP lo)
+./scripts/open-firewall.sh 3000 IP_PUBLIK_LO
+```
+
+Abis itu buka `http://IP_VM:3000`. User dan password-nya ada di file `.env` di VM (`cat ~/server-monitoring/.env`).
+
+## CI/CD (GitHub Actions)
+
+Workflow: [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml)
+
+| Job | Kapan jalan | Isinya |
+|---|---|---|
+| **lint** | tiap push & PR | shellcheck, `docker compose config`, `promtool check config`, validasi JSON dashboard |
+| **smoke-test** | abis lint lolos | jalanin `setup.sh` beneran di runner, cek Grafana sehat, Prometheus nge-scrape node_exporter, datasource & dashboard ke-provision |
+| **deploy** | push ke `main` / manual (Run workflow) | kirim file ke VM lewat SSH, jalanin `setup.sh`, health check Grafana |
+
+File `.env` di VM nggak pernah ditimpa sama deploy, jadi password Grafana aman.
+
+### Secrets yang perlu diisi
+
+**Settings → Secrets and variables → Actions → New repository secret**
+
+| Secret | Wajib | Isi |
+|---|---|---|
+| `SSH_HOST` | ya | IP publik VM |
+| `SSH_USER` | ya | user SSH, misal `ubuntu` / `opc` |
+| `SSH_PRIVATE_KEY` | ya | isi private key (disaranin key khusus deploy, bukan key pribadi) |
+| `SSH_PORT` | nggak | default `22` |
+| `SSH_KNOWN_HOSTS` | nggak (disaranin) | hasil `ssh-keyscan IP_VM`. Kalau kosong, di-scan otomatis tiap deploy |
+
+Variable opsional (tab **Variables**): `DEPLOY_PATH`, folder tujuan relatif ke home user. Default-nya `server-monitoring`.
+
+Syarat di VM sebelum deploy pertama: Docker udah ke-install (`./scripts/install-docker.sh`) dan user SSH-nya udah masuk grup `docker`.
+
+Job `deploy` pakai environment `production`. Kalau mau tiap deploy minta approval dulu, aktifin **Required reviewers** di Settings → Environments → production.
+
+### Kalau VM di Oracle Cloud (OCI)
+
+Port 3000 juga harus dibuka di console OCI:
+**Networking → Virtual Cloud Networks → (VCN) → Subnet → Security List → Add Ingress Rules**
+
+- Source CIDR: `IP_PUBLIK_LO/32` (jangan `0.0.0.0/0`)
+- IP Protocol: TCP
+- Destination Port: `3000`
+
+## Perintah sehari-hari
+
+| Mau ngapain | Perintah |
+|---|---|
+| Cek status | `docker compose ps` |
+| Lihat log | `docker compose logs -f grafana` |
+| Restart | `docker compose restart` |
+| Stop | `docker compose down` |
+| Update versi | ganti tag image di `docker-compose.yml`, terus `docker compose up -d` |
+| Hapus semua data | `docker compose down -v` |
+
+## Konfigurasi (`.env`)
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `GRAFANA_ADMIN_USER` | `admin` | user login Grafana |
+| `GRAFANA_ADMIN_PASSWORD` | random | password login Grafana |
+| `GRAFANA_PORT` | `3000` | port Grafana |
+| `PROMETHEUS_RETENTION` | `30d` | lama data metrics disimpan |
+
+> `GRAFANA_ADMIN_PASSWORD` cuma kepakai pas Grafana pertama kali jalan. Kalau mau ganti password setelahnya, ganti lewat UI Grafana atau pakai `docker compose exec grafana grafana cli admin reset-admin-password PASSWORD_BARU`.
+
+## Troubleshooting
+
+- **Grafana nggak bisa dibuka dari browser:** cek `docker compose ps`, firewall OS (`./scripts/open-firewall.sh`), dan Security List OCI.
+- **Dashboard kosong / "No data":** cek Prometheus nge-scrape node_exporter dengan `curl -s 127.0.0.1:9090/api/v1/targets | grep health` (harus `"up"`).
+- **Permission denied di log container (Oracle Linux + SELinux):** cek `getenforce`. Kalau `Enforcing`, jalanin `sudo chcon -Rt container_file_t ~/server-monitoring` lalu `docker compose up -d`.
+
+## Struktur
+
+```
+docker-compose.yml                      node_exporter + Prometheus + Grafana
+.env.example                            template konfigurasi
+prometheus/prometheus.yml               target scrape
+grafana/provisioning/datasources/       datasource Prometheus otomatis
+grafana/provisioning/dashboards/        loader dashboard otomatis
+grafana/dashboards/node-exporter-full.json   dashboard 1860
+scripts/install-docker.sh               install Docker
+scripts/setup.sh                        bikin .env + jalanin stack
+scripts/open-firewall.sh                buka port Grafana
+```

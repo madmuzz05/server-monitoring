@@ -1,0 +1,60 @@
+# Monitoring spec & usage server: node_exporter + Prometheus + Grafana
+#
+# Semua service pakai network_mode: host supaya:
+#   - node_exporter baca network interface asli milik VM (bukan punya container)
+#   - nggak kena masalah firewall host (firewalld / iptables OCI) antara container <-> host
+#   - port Grafana tunduk ke firewall OS (port yang di-publish Docker biasa nge-bypass firewalld/ufw)
+#
+# Yang kebuka ke luar cuma Grafana. node_exporter & Prometheus listen di 127.0.0.1 aja.
+
+services:
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: node-exporter
+    network_mode: host
+    pid: host
+    restart: unless-stopped
+    volumes:
+      - /:/host:ro,rslave
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=127.0.0.1:9100
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    container_name: prometheus
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
+      - --web.listen-address=127.0.0.1:9090
+    depends_on:
+      - node-exporter
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    container_name: grafana
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      GF_SERVER_HTTP_PORT: ${GRAFANA_PORT:-3000}
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Isi GRAFANA_ADMIN_PASSWORD di file .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/node-exporter-full.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus-data:
+  grafana-data:
