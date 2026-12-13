@@ -293,7 +293,7 @@
           "step": 240
         }
       ],
-      "title": "CPU Busy",
+      "title": "CPU",
       "type": "gauge"
     },
     {
@@ -376,7 +376,7 @@
           "step": 240
         }
       ],
-      "title": "Sys Load",
+      "title": "Load",
       "type": "gauge"
     },
     {
@@ -449,7 +449,7 @@
           "step": 240
         }
       ],
-      "title": "RAM Used",
+      "title": "RAM",
       "type": "gauge"
     },
     {
@@ -531,7 +531,7 @@
           "step": 240
         }
       ],
-      "title": "SWAP Used",
+      "title": "Swap",
       "type": "gauge"
     },
     {
@@ -614,7 +614,7 @@
           "step": 240
         }
       ],
-      "title": "Root FS Used",
+      "title": "Disk",
       "type": "gauge"
     },
     {
