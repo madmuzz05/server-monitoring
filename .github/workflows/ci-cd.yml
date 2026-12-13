@@ -98,6 +98,10 @@ jobs:
       GRAFANA_ADMIN_USER: ${{ secrets.GRAFANA_ADMIN_USER || vars.GRAFANA_ADMIN_USER || 'admin' }}
       GRAFANA_PORT: ${{ secrets.GRAFANA_PORT || vars.GRAFANA_PORT || '3000' }}
       PROMETHEUS_RETENTION: ${{ secrets.PROMETHEUS_RETENTION || vars.PROMETHEUS_RETENTION || '30d' }}
+      # Domain (opsional). Kalau kosong, Grafana cuma bisa diakses lewat tunnel SSH / IP:port.
+      MONITORING_DOMAIN: ${{ vars.MONITORING_DOMAIN }}
+      CADDY_CONTAINER: ${{ vars.CADDY_CONTAINER || 'wi-api-caddy-1' }}
+      CADDY_SITES_DIR: ${{ vars.CADDY_SITES_DIR || 'apps/wi-api/deploy/sites' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -159,6 +163,11 @@ jobs:
             echo "GRAFANA_ADMIN_USER=${GRAFANA_ADMIN_USER}"
             echo "GRAFANA_ADMIN_PASSWORD='${GRAFANA_ADMIN_PASSWORD}'"
             echo "GRAFANA_PORT=${GRAFANA_PORT}"
+            if [ -n "$MONITORING_DOMAIN" ]; then
+              echo "GRAFANA_ROOT_URL=https://${MONITORING_DOMAIN}/"
+            else
+              echo "GRAFANA_ROOT_URL=http://localhost:${GRAFANA_PORT}/"
+            fi
             echo "PROMETHEUS_RETENTION=${PROMETHEUS_RETENTION}"
           } | ssh vm "umask 077 && cat > '$DEPLOY_PATH/.env'"
 
@@ -181,6 +190,31 @@ jobs:
           # shellcheck disable=SC2029,SC2016
           ssh vm "cd '$DEPLOY_PATH' && docker compose exec -T grafana \
             sh -c 'grafana cli admin reset-admin-password \"\$GF_SECURITY_ADMIN_PASSWORD\"' >/dev/null && echo 'Password admin Grafana udah di-sync'"
+
+      # Config lama di-backup dulu. Kalau `caddy validate` gagal, config lama dibalikin
+      # dan Caddy nggak di-reload, jadi site lain (api/wedding) nggak ikut kena.
+      - name: Pasang domain Grafana di Caddy
+        if: env.MONITORING_DOMAIN != ''
+        run: |
+          sed -e "s/__MONITORING_DOMAIN__/${MONITORING_DOMAIN}/" \
+              -e "s/__GRAFANA_PORT__/${GRAFANA_PORT}/" \
+              caddy/monitoring.caddy.tmpl > monitoring.caddy
+          # shellcheck disable=SC2029
+          ssh vm "mkdir -p '$CADDY_SITES_DIR' && \
+            { [ -f '$CADDY_SITES_DIR/monitoring.caddy' ] && cp '$CADDY_SITES_DIR/monitoring.caddy' /tmp/monitoring.caddy.bak || rm -f /tmp/monitoring.caddy.bak; }"
+          # shellcheck disable=SC2029
+          ssh vm "cat > '$CADDY_SITES_DIR/monitoring.caddy'" < monitoring.caddy
+          # shellcheck disable=SC2029
+          if ssh vm "docker exec '$CADDY_CONTAINER' caddy validate --config /etc/caddy/Caddyfile >/dev/null"; then
+            # shellcheck disable=SC2029
+            ssh vm "docker exec '$CADDY_CONTAINER' caddy reload --config /etc/caddy/Caddyfile"
+            echo "Caddy di-reload: https://${MONITORING_DOMAIN}"
+          else
+            echo "::error::Config Caddy nggak valid, balikin config lama"
+            # shellcheck disable=SC2029
+            ssh vm "if [ -f /tmp/monitoring.caddy.bak ]; then mv /tmp/monitoring.caddy.bak '$CADDY_SITES_DIR/monitoring.caddy'; else rm -f '$CADDY_SITES_DIR/monitoring.caddy'; fi"
+            exit 1
+          fi
 
       - name: Hapus SSH key
         if: always()

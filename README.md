@@ -73,6 +73,33 @@ File `.env` di VM selalu ditulis ulang dari GitHub Secrets tiap deploy. Jadi kal
 
 Variable opsional lain: `DEPLOY_PATH`, folder tujuan relatif ke home user. Default-nya `server-monitoring`.
 
+## Domain (HTTPS)
+
+Grafana bisa dibuka di `https://monitoring.achmad-muzadi.xyz`. Port 80/443 di VM dipegang Caddy dari repo **wi-api**, jadi Grafana ikut numpang lewat Caddy itu:
+
+```
+browser ──HTTPS──> Caddy (wi-api, :443) ──> host.docker.internal:3000 ──> Grafana
+```
+
+- Caddyfile wi-api punya baris `import /etc/caddy/sites/*.caddy`, dan service caddy-nya punya `extra_hosts: host.docker.internal:host-gateway`
+- Job deploy repo ini nge-render [caddy/monitoring.caddy.tmpl](caddy/monitoring.caddy.tmpl) ke `~/apps/wi-api/deploy/sites/monitoring.caddy`, terus jalanin `caddy validate` dan `caddy reload`. Kalau validate gagal, config lama dibalikin
+- Sertifikat HTTPS diurus Caddy otomatis (Let's Encrypt)
+
+| Variable (tab Variables) | Default | Keterangan |
+|---|---|---|
+| `MONITORING_DOMAIN` | kosong | domain Grafana. Kalau kosong, step domain di-skip |
+| `CADDY_CONTAINER` | `wi-api-caddy-1` | nama container Caddy |
+| `CADDY_SITES_DIR` | `apps/wi-api/deploy/sites` | folder `sites` Caddy, relatif ke home user |
+
+Syarat:
+1. A record `monitoring` di DNS ngarah ke IP publik VM
+2. Port 80 & 443 kebuka di Security List OCI (udah, soalnya dipakai wi-api juga)
+3. Port 3000 di iptables cukup dibuka buat subnet Docker aja, jangan publik:
+   ```bash
+   sudo iptables -I INPUT 1 -s 172.16.0.0/12 -p tcp --dport 3000 -m state --state NEW -j ACCEPT
+   sudo netfilter-persistent save
+   ```
+
 Syarat di VM sebelum deploy pertama: Docker udah ke-install (`./scripts/install-docker.sh`) dan user SSH-nya udah masuk grup `docker`.
 
 Job `deploy` pakai environment `production`. Kalau mau tiap deploy minta approval dulu, aktifin **Required reviewers** di Settings → Environments → production.

@@ -1,0 +1,7 @@
+# Di-render CI/CD (job deploy) jadi <CADDY_SITES_DIR>/monitoring.caddy di VM,
+# terus di-import sama Caddy punya wi-api (`import /etc/caddy/sites/*.caddy`).
+# HTTPS otomatis dari Let's Encrypt, asal A record domain-nya udah ngarah ke IP VM.
+__MONITORING_DOMAIN__ {
+	encode zstd gzip
+	reverse_proxy host.docker.internal:__GRAFANA_PORT__
+}
