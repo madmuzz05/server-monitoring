@@ -94,15 +94,20 @@ jobs:
       SSH_USER: ${{ secrets.SSH_USER }}
       SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'server-monitoring' }}
+      # Isi .env di VM. Bisa diisi lewat Secrets atau Variables, kalau kosong pakai default.
+      GRAFANA_ADMIN_USER: ${{ secrets.GRAFANA_ADMIN_USER || vars.GRAFANA_ADMIN_USER || 'admin' }}
+      GRAFANA_PORT: ${{ secrets.GRAFANA_PORT || vars.GRAFANA_PORT || '3000' }}
+      PROMETHEUS_RETENTION: ${{ secrets.PROMETHEUS_RETENTION || vars.PROMETHEUS_RETENTION || '30d' }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Cek secrets
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
         run: |
           missing=0
-          for s in SSH_HOST SSH_USER SSH_PRIVATE_KEY; do
+          for s in SSH_HOST SSH_USER SSH_PRIVATE_KEY GRAFANA_ADMIN_PASSWORD; do
             if [ -z "${!s}" ]; then echo "::error::Secret $s belum diisi"; missing=1; fi
           done
           exit $missing
@@ -139,6 +144,24 @@ jobs:
           tar czf - --exclude=.git --exclude=.github --exclude=.env . \
             | ssh vm "tar xzf - -C '$DEPLOY_PATH'"
 
+      # .env dikirim lewat stdin, jadi password nggak muncul di argumen command / log
+      - name: Tulis .env dari GitHub Secrets
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          # Password ditulis pakai kutip tunggal supaya karakter spesial aman
+          # dibaca docker compose maupun bash, jadi password nggak boleh mengandung '
+          if [[ "$GRAFANA_ADMIN_PASSWORD" == *\'* ]]; then
+            echo "::error::GRAFANA_ADMIN_PASSWORD nggak boleh mengandung karakter kutip tunggal (')"; exit 1
+          fi
+          # shellcheck disable=SC2029
+          {
+            echo "GRAFANA_ADMIN_USER=${GRAFANA_ADMIN_USER}"
+            echo "GRAFANA_ADMIN_PASSWORD='${GRAFANA_ADMIN_PASSWORD}'"
+            echo "GRAFANA_PORT=${GRAFANA_PORT}"
+            echo "PROMETHEUS_RETENTION=${PROMETHEUS_RETENTION}"
+          } | ssh vm "umask 077 && cat > '$DEPLOY_PATH/.env'"
+
       - name: Jalanin setup.sh di VM
         run: |
           # shellcheck disable=SC2029
@@ -150,6 +173,14 @@ jobs:
           ssh vm "cd '$DEPLOY_PATH' && set -a && . ./.env && set +a && \
             for _ in \$(seq 1 30); do curl -fsS http://127.0.0.1:\${GRAFANA_PORT}/api/health && exit 0; sleep 2; done; \
             docker compose ps; exit 1"
+
+      # GF_SECURITY_ADMIN_PASSWORD cuma kepakai pas Grafana pertama kali jalan,
+      # jadi password di-sync ulang biar selalu sama dengan secret GRAFANA_ADMIN_PASSWORD.
+      - name: Sync password admin Grafana
+        run: |
+          # shellcheck disable=SC2029,SC2016
+          ssh vm "cd '$DEPLOY_PATH' && docker compose exec -T grafana \
+            sh -c 'grafana cli admin reset-admin-password \"\$GF_SECURITY_ADMIN_PASSWORD\"' >/dev/null && echo 'Password admin Grafana udah di-sync'"
 
       - name: Hapus SSH key
         if: always()

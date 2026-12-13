@@ -49,9 +49,9 @@ Workflow: [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml)
 |---|---|---|
 | **lint** | tiap push & PR | shellcheck, `docker compose config`, `promtool check config`, validasi JSON dashboard |
 | **smoke-test** | abis lint lolos | jalanin `setup.sh` beneran di runner, cek Grafana sehat, Prometheus nge-scrape node_exporter, datasource & dashboard ke-provision |
-| **deploy** | push ke `main` / manual (Run workflow) | kirim file ke VM lewat SSH, jalanin `setup.sh`, health check Grafana |
+| **deploy** | push ke `main` / manual (Run workflow) | kirim file ke VM lewat SSH, tulis `.env` dari GitHub Secrets, jalanin `setup.sh`, health check, sync password admin Grafana |
 
-File `.env` di VM nggak pernah ditimpa sama deploy, jadi password Grafana aman.
+File `.env` di VM selalu ditulis ulang dari GitHub Secrets tiap deploy. Jadi kalau mau ganti password Grafana, cukup update secret `GRAFANA_ADMIN_PASSWORD`, terus jalanin ulang workflow-nya.
 
 ### Secrets yang perlu diisi
 
@@ -64,8 +64,14 @@ File `.env` di VM nggak pernah ditimpa sama deploy, jadi password Grafana aman.
 | `SSH_PRIVATE_KEY` | ya | isi private key (disaranin key khusus deploy, bukan key pribadi) |
 | `SSH_PORT` | nggak | default `22` |
 | `SSH_KNOWN_HOSTS` | nggak (disaranin) | hasil `ssh-keyscan IP_VM`. Kalau kosong, di-scan otomatis tiap deploy |
+| `GRAFANA_ADMIN_PASSWORD` | ya | password login Grafana (nggak boleh mengandung `'`) |
+| `GRAFANA_ADMIN_USER` | nggak | default `admin` |
+| `GRAFANA_PORT` | nggak | default `3000` |
+| `PROMETHEUS_RETENTION` | nggak | default `30d` |
 
-Variable opsional (tab **Variables**): `DEPLOY_PATH`, folder tujuan relatif ke home user. Default-nya `server-monitoring`.
+`GRAFANA_ADMIN_USER`, `GRAFANA_PORT`, sama `PROMETHEUS_RETENTION` boleh juga diisi di tab **Variables**, soalnya bukan data rahasia.
+
+Variable opsional lain: `DEPLOY_PATH`, folder tujuan relatif ke home user. Default-nya `server-monitoring`.
 
 Syarat di VM sebelum deploy pertama: Docker udah ke-install (`./scripts/install-docker.sh`) dan user SSH-nya udah masuk grup `docker`.
 
